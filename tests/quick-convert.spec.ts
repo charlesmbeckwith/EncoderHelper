@@ -57,11 +57,14 @@ test.beforeEach(async ({ page }) => {
 test("size estimates follow sliders and trim, and selected times reach the encoder", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Test clip [01].mp4", exact: true })).toBeVisible();
   await expect(page.getByText("~70.00 MiB", { exact: true })).toBeVisible();
+  const saved = page.getByRole("meter", { name: "Estimated space saved" });
+  await expect(saved).toHaveAttribute("aria-valuenow", "30");
   await page.getByRole("button", { name: /Trim start and end/ }).click();
   await expect(page.getByAltText(/First frame at/)).toBeVisible();
   await page.getByLabel("Start (seconds)").fill("30");
   await page.getByLabel("End (seconds)").fill("90");
   await expect(page.getByText("~35.00 MiB", { exact: true })).toBeVisible();
+  await expect(saved).toHaveAttribute("aria-valuenow", "65");
   await expect(page.getByRole("slider", { name: "Trim start", exact: true })).toHaveAttribute("aria-valuenow", "30");
   await page.getByRole("slider", { name: "Trim start", exact: true }).focus();
   await page.keyboard.press("Shift+ArrowRight");
@@ -71,6 +74,7 @@ test("size estimates follow sliders and trim, and selected times reach the encod
   await expect(page.getByText("960 x 540", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reencode video", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Video ready" })).toBeVisible();
+  await expect(page.getByRole("meter", { name: "Actual space saved" })).toHaveAttribute("aria-valuenow", "61.9");
   const requests = await page.evaluate(() => (window as unknown as { testRequests: Record<string, unknown>[] }).testRequests);
   const request = requests.find(r => r.command === "run_encode")?.request;
   expect(request).toMatchObject({ start_seconds: 31, end_seconds: 90, resolution_percent: 50,
@@ -105,10 +109,91 @@ test("dragging handles updates live previews, keeps a valid range, and fits a na
 test("CQ gives no invented size estimate and subtitles only list English tracks", async ({ page }) => {
   await page.getByRole("button", { name: "Quality (CQ)" }).click();
   await expect(page.getByText("Depends on content", { exact: true })).toBeVisible();
+  await expect(page.getByRole("meter")).toHaveCount(0);
   await page.getByText("Tracks, speed & source details", { exact: true }).click();
   await page.getByRole("checkbox", { name: /Include selected English subtitles/ }).check();
   await expect(page.getByText("#2 subrip English", { exact: true })).toBeVisible();
   await expect(page.getByText("Spanish", { exact: true })).toHaveCount(0);
+});
+
+test("spectrum savings respect presets and do not claim savings on a larger encode", async ({ page }) => {
+  await page.getByLabel("Encoding preset", { exact: true }).selectOption("compact");
+  await expect(page.getByRole("meter", { name: "Estimated space saved" })).toHaveAttribute("aria-valuenow", "50");
+  await page.getByLabel("Encoding preset", { exact: true }).selectOption("detail");
+  await expect(page.getByRole("meter")).toHaveCount(0);
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = async (command: string, args: unknown) => {
+      const result = await invoke(command, args);
+      return command === "run_encode" ? { ...result, output_size_bytes: 131072000 } : result;
+    };
+  });
+  await page.getByRole("button", { name: "Reencode video", exact: true }).click();
+  await expect(page.getByText("25.0% larger")).toBeVisible();
+  await expect(page.getByRole("meter")).toHaveCount(0);
+});
+
+test("the live monitor follows measured progress and keeps cancel available at any scroll position", async ({ page }) => {
+  await page.setViewportSize({ width: 1520, height: 980 });
+  await expect(page.getByAltText(/Current encoded preview/)).toBeVisible();
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let finish: () => void;
+    let polls = 0;
+    api.invoke = async (command: string, args: unknown) => {
+      if (command === "get_encode_status") return ++polls === 1
+        ? { running: false, message: "Completed", progress: 100, fps: 90, speed: 3, eta_seconds: null }
+        : { running: true, message: "NVDEC + CUDA filters + HEVC NVENC", progress: 42.5, fps: 48.2, speed: 1.93, eta_seconds: 36 };
+      if (command === "run_encode") {
+        await new Promise<void>(resolve => { finish = resolve; });
+        return { success: false, canceled: true, pipeline: "NVENC", stderr: "Canceled by user." };
+      }
+      if (command === "cancel_encode") { finish(); return true; }
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole("button", { name: "Reencode video", exact: true }).click();
+  const monitor = page.getByRole("region", { name: "Encode progress" });
+  const progress = monitor.getByRole("progressbar", { name: "Encoding progress" });
+  await expect(progress).toHaveAttribute("aria-valuenow", "42.5");
+  await expect(monitor).toContainText("0:00:36");
+  await expect(monitor).toContainText("48.2 fps / 1.93x");
+  await page.locator(".app-workspace").evaluate(el => { el.scrollTop = 0; });
+  await expect(monitor).toBeInViewport({ ratio: 1 });
+  const bar = await progress.boundingBox();
+  expect(bar!.width).toBeGreaterThan(1420);
+  expect((await progress.locator(".spectrum-fill").boundingBox())!.width / bar!.width).toBeCloseTo(0.425, 2);
+  await page.screenshot({ path: ".local-tests/spectrum-encode.png" });
+  await page.setViewportSize({ width: 620, height: 600 });
+  await expect(monitor).toBeInViewport({ ratio: 1 });
+  await expect(monitor.getByRole("button", { name: "Cancel encode" })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: ".local-tests/spectrum-compact.png" });
+  await monitor.getByRole("button", { name: "Cancel encode" }).click();
+  await expect(page.getByRole("heading", { name: "Canceled" })).toBeVisible();
+  await expect(progress).toHaveCount(0);
+});
+
+test("preview wheels stop on success or error and respect reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.getByAltText(/Current encoded preview/)).toBeVisible();
+  await page.getByRole("button", { name: "Refresh preview" }).click();
+  const wheel = page.locator(".preview-updating .busy-wheel");
+  await expect(wheel).toBeVisible();
+  await expect(wheel).toHaveCSS("animation-name", "none");
+  await expect(wheel).toHaveCount(0);
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = async (command: string, args: unknown) => {
+      if (command === "render_preview") throw Error("Failed to load frame");
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole("button", { name: "Refresh preview" }).click();
+  await expect(page.getByRole("alert")).toContainText("Failed to load frame");
+  await expect(wheel).toHaveCount(0);
 });
 
 test("processed preview refreshes and comparison pins the previous settings", async ({ page }) => {

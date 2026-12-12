@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { formatTime } from "./format";
+import { BusyWheel } from "./Progress";
 import type { PreviewAction, PreviewSample, PreviewViewState } from "./types";
 
 export default function PreviewViewer({ state, onAction }: { state: PreviewViewState; onAction: (action: PreviewAction) => void }) {
@@ -68,7 +69,8 @@ export default function PreviewViewer({ state, onAction }: { state: PreviewViewS
     </div> : null}
 
     <div className={`preview-surfaces${reference ? ` compare-${state.composition}` : ""}`} ref={media}>
-      {!current ? <div className="preview-placeholder">{state.error ? "Preview unavailable" : "Preparing your encoded preview..."}</div> : reference && state.composition === "superimpose" ? <div className="wipe-stage">
+      {!current ? <div className="preview-placeholder" role="status">{state.error ? "Preview unavailable" : state.disabled ? "Preview paused" :
+        <span className="activity"><BusyWheel />Preparing your encoded preview...</span>}</div> : reference && state.composition === "superimpose" ? <div className="wipe-stage">
         <div className="wipe-layer">{sample(reference, "Reference")}</div>
         <div className="wipe-layer wipe-current" style={{ clipPath: `inset(0 ${100 - state.reveal}% 0 0)` }}>{sample(current, "Current")}</div>
         <span className="wipe-label label-current">Current</span><span className="wipe-label label-reference">Reference</span>
@@ -81,13 +83,15 @@ export default function PreviewViewer({ state, onAction }: { state: PreviewViewS
         {reference ? <figure className="comparison-item">{sample(reference, "Reference")}<figcaption><strong>Reference</strong><time>{formatTime(reference.seconds)}</time></figcaption></figure> : null}
         <figure className="comparison-item">{sample(current, "Current")}<figcaption><strong>{reference ? "Current" : "Encoded preview"}</strong><time>{formatTime(current.seconds)}</time></figcaption></figure>
       </>}
-      {state.loading && current ? <div className="preview-updating" role="status">Updating preview...</div> : null}
+      {state.loading && current ? <div className="preview-updating activity" role="status"><BusyWheel />Updating preview...</div> : null}
     </div>
     {reference && state.composition === "superimpose" ? <label className="reveal-control">Reveal current <span>{Math.round(state.reveal)}%</span>
       <input type="range" aria-label="Comparison reveal" min={0} max={100} step={1} value={state.reveal} onChange={e => onAction({ type: "reveal", value: Number(e.target.value) })} /></label> : null}
     <div className="preview-playback">
       {state.looping && current?.video ? <button onClick={() => onAction({ type: "pause", value: !state.paused })}>{state.paused ? "Play preview" : "Pause preview"}</button> : null}
-      {state.looping && current ? <span className="muted fine-print">{playTime.toFixed(1)} / {current.duration.toFixed(1)} s / muted</span> : null}
+      {state.looping && current?.video && current.duration > 0 ? <span className="muted activity">
+        <span className="loop-wheel" aria-hidden="true" style={{ background: `conic-gradient(var(--accent) ${Math.min(100, playTime / current.duration * 100)}%, var(--border) 0)` }} />
+        {playTime.toFixed(1)} / {current.duration.toFixed(1)} s / muted</span> : null}
       <button className="quiet" disabled={!current} onClick={() => setFull(!full)}>{full ? "Exit expanded view" : "Expand preview"}</button>
     </div>
     {reference ? <div className="reference-caption"><span className="badge">Pinned reference</span><p>{reference.label} / {reference.width} x {reference.height} / {formatTime(reference.seconds, true)}</p></div> : null}

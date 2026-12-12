@@ -9,7 +9,7 @@ export default function TitleBar({ preview = false }: { preview?: boolean }) {
   }
   return <div className="app-titlebar">
     <div className="titlebar-drag" data-tauri-drag-region>
-      <span className="titlebar-mark" aria-hidden="true">E</span>
+      <span className="titlebar-mark" aria-hidden="true" />
       <span data-tauri-drag-region>Encoder Helper{preview ? " / Preview" : ""}</span>
       {error ? <span className="warn" role="status">{error}</span> : null}
     </div>

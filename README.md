@@ -2,6 +2,8 @@
 
 Tauri + React desktop tool for quick HEVC / MKV conversions. Select a file in the app or right-click a video in Windows Explorer and choose **Reencode Video**.
 
+The video encoder requires an NVIDIA GPU with HEVC NVENC and an FFmpeg build that supports it. CPU mode moves decoding and filtering to the CPU, not encoding.
+
 ## Quick conversion
 
 - **Target size**: choose 5-100% of the original bitrate budget for the footage you keep. The estimate includes copied audio, trim duration, and a 1.5% container allowance. NVENC uses VBR with quarter-resolution multipass analysis; this is an approximate target, not a guaranteed byte count.
@@ -15,6 +17,7 @@ Tauri + React desktop tool for quick HEVC / MKV conversions. Select a file in th
 - **Trim**: expand the trim editor and drag either yellow handle. While holding it, move the pointer upward to slow horizontal scrubbing progressively (50%, 25%, 10%, 5%, 2% speed). Vertical movement alone does not change the cut; dragging snaps to source frames. Arrow keys move one frame, Shift+Arrow one second. Endpoints and a thumbnail filmstrip show the source. Variable frame rate uses the source's average frame rate as a preview approximation.
 - **Tracks**: defaults to one preferred English surround track (or the first available track). Audio is copied, preserving its channels and existing Atmos data. English subtitles are selectable and excluded by default. Silent output is supported.
 - **Output**: always a new `.mkv`. Existing files are never overwritten. Cancel waits for FFmpeg to exit and removes only the current temporary output. Closing the app during a job requests the same cleanup.
+- **Progress**: the spectrum bar beside the size estimate shows the share of the original file you expect to save. During encoding, a separate full-width bar follows FFmpeg's reported progress, with speed, remaining time and Cancel always visible. The result compares actual file sizes, including when an encode grew. Loading wheels indicate work without a known duration; the small ring beside playback time follows the loop.
 
 Re-encoding is lossy. Neither CQ nor a file-size target guarantees unchanged quality. The UI labels savings as estimates and reports the actual size afterward.
 

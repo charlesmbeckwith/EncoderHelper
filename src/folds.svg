@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="34" viewBox="0 0 120 34" preserveAspectRatio="none">
+  <defs>
+    <path id="seams" fill="none" d="M0 0 7 18 20 34M20 0 7 18 0 34M7 18 20 13
+      M20 0 30 17 20 34M30 0 40 17 30 34M30 17H40
+      M50 0 60 8.5 50 17 40 8.5ZM50 17 60 25.5 50 34 40 25.5ZM50 0V34
+      M60 2H67L79 14V34M60 10H65L72 17V34M60 20H63L65 22V34
+      M80 8H88V26H100M80 26H83V17H95V8H100M88 0V4H95V0M83 34V30H92V34
+      M100 12 112 0M100 20 120 0M100 34 120 14M111 34 120 25M100 20H109V25"/>
+  </defs>
+  <path fill="#080b13" opacity=".28" d="M0 0H20L7 18ZM20 0H30L40 17H29ZM50 0 60 8.5 50 17ZM60 0H80V11H73ZM80 8H88V26H80ZM100 12 112 0H120L100 20Z"/>
+  <path fill="white" opacity=".19" d="M7 18 20 34H0ZM29 17H40L30 34H20ZM40 25.5 50 17V34ZM60 24H66L76 34H60ZM92 8H100V26H92ZM100 34 120 14V25L111 34Z"/>
+  <use href="#seams" stroke="#090d16" stroke-width="1.9" opacity=".95"/>
+  <use href="#seams" stroke="white" stroke-width=".7" opacity=".94"/>
+</svg>

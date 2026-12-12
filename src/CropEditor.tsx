@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { CropRect } from "./types";
+import { BusyWheel } from "./Progress";
 
-type Props = { image: string | null; sourceWidth: number; sourceHeight: number; crop: CropRect | null;
+type Props = { image: string | null; pending: boolean; sourceWidth: number; sourceHeight: number; crop: CropRect | null;
   disabled: boolean; onChange: (crop: CropRect | null) => void };
 type Handle = "move" | "draw" | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 const handles: { id: Handle; name: string }[] = [
@@ -29,7 +30,7 @@ export function clampCrop(value: CropRect, width: number, height: number): CropR
     y: Math.max(0, Math.min(Math.floor((height - h) / 2) * 2, even(value.y))), width: w, height: h };
 }
 
-export default function CropEditor({ image, sourceWidth: width, sourceHeight: height, crop, disabled, onChange }: Props) {
+export default function CropEditor({ image, pending, sourceWidth: width, sourceHeight: height, crop, disabled, onChange }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState("free");
   const [autoZoom, setAutoZoom] = useState(true);
@@ -159,7 +160,7 @@ export default function CropEditor({ image, sourceWidth: width, sourceHeight: he
         onPointerCancel={finish} onLostPointerCapture={finish}>
         <div className="crop-scene" style={{ left: `${-view.x / view.width * 100}%`, top: `${-view.y / view.height * 100}%`,
           width: `${width / view.width * 100}%`, height: `${height / view.height * 100}%` }}>
-        {image ? <img src={image} alt="Uncropped source for crop selection" draggable={false} /> : <div className="crop-loading">Loading source frame...</div>}
+        {image && <img src={image} alt="Uncropped source for crop selection" draggable={false} />}
         {image ? <div className="crop-box" style={{ left: `${area.x / width * 100}%`, top: `${area.y / height * 100}%`, width: `${area.width / width * 100}%`, height: `${area.height / height * 100}%` }}>
           <button className="crop-move" type="button" aria-label="Move crop area" disabled={disabled} onPointerDown={e => start(e, "move")}
             onKeyDown={e => { if (e.key.startsWith("Arrow")) { e.preventDefault(); const step = e.shiftKey ? 20 : 2; update({ ...area, x: area.x + (e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0), y: area.y + (e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0) }); } }}>
@@ -168,6 +169,8 @@ export default function CropEditor({ image, sourceWidth: width, sourceHeight: he
             onPointerDown={e => start(e, handle.id)} onKeyDown={e => { if (e.key.startsWith("Arrow")) { e.preventDefault(); const step = e.shiftKey ? 20 : 2; resize(handle.id, area, e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0); } }} />)}
         </div> : null}
         </div>
+        {!image && <div className="crop-loading" role="status">{pending ? <span className="activity"><BusyWheel />Loading source frame...</span> : "Source frame unavailable"}</div>}
+        {image && pending && <span className="frame-pending activity" role="status"><BusyWheel />Updating...</span>}
       </div>
     </div>
     <label className="crop-aspect">Aspect ratio<select aria-label="Crop aspect ratio" value={aspect} onChange={e => chooseAspect(e.target.value)} disabled={disabled}>

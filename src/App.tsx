@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type { CropRect, EncodeRequest, EncodeResult, EncodeStatus, ProbeSummary } from "./types";
 import TrimEditor from "./TrimEditor";
 import PreviewPanel from "./PreviewPanel";
+import { BusyWheel, EncodeMonitor, SizeComparison } from "./Progress";
 import { presets } from "./presets";
 import { formatBytes, formatTime, isEnglish } from "./format";
 
@@ -38,6 +39,7 @@ export default function App() {
   const [integrationStatus, setIntegrationStatus] = useState("");
   const [registering, setRegistering] = useState(false);
   const startup = useRef(false);
+  const resultSection = useRef<HTMLElement>(null);
   const busy = loading || encoding;
   const video = summary?.video_streams.find(v => v.index === videoIndex);
   const duration = summary?.duration_seconds ?? 0;
@@ -57,13 +59,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (result) resultSection.current?.scrollIntoView({ block: "nearest" });
+  }, [result]);
+
+  useEffect(() => {
     if (!encoding) return;
     let stopped = false;
     let timer: number;
     async function poll() {
       try {
         const status = await invoke<EncodeStatus>("get_encode_status");
-        if (!stopped) setEncodeStatus(status);
+        // A previous job's final status may still be visible while the preview shuts down.
+        if (!stopped && status.running) setEncodeStatus(status);
       } catch { /* The encode call reports process errors. */ }
       if (!stopped) timer = window.setTimeout(poll, 350);
     }
@@ -78,8 +85,7 @@ export default function App() {
     const selected = summary.audio_streams.filter(s => audio.includes(s.index));
     const audioBps = selected.reduce((total, s) => total + (s.bitrate ?? (s.channels ?? 2) * 192000), 0);
     const videoBps = summary.size_bytes * 8 / duration * target / 100 / 1.015 - audioBps;
-    return { bytes, savings: summary.size_bytes - bytes, savedPercent: (1 - bytes / summary.size_bytes) * 100,
-      videoBps, audioEstimated: selected.some(s => s.bitrate === null) };
+    return { bytes, videoBps, audioEstimated: selected.some(s => s.bitrate === null) };
   }, [summary, duration, start, end, target, audio]);
 
   async function loadFile(path: string) {
@@ -117,23 +123,21 @@ export default function App() {
   async function runEncode() {
     if (!summary || !video || !encodeRequest || encoding) return;
     setError(""); setResult(null); setCopyStatus(""); setCanceling(false);
-    setEncodeStatus({ ...idleStatus, running: true, message: "Preparing conversion..." });
+    setEncodeStatus({ ...idleStatus, message: "Preparing conversion..." });
     setEncoding(true);
     const request = encodeRequest;
     try {
       const data = await invoke<EncodeResult>("run_encode", { request });
       setResult(data);
       if (!data.success && !data.canceled) setError("Encoding failed. Copy the result below for diagnostics.");
-      setEncodeStatus(await invoke<EncodeStatus>("get_encode_status"));
     } catch (e) {
       setError(String(e));
-      try { setEncodeStatus(await invoke<EncodeStatus>("get_encode_status")); } catch { /* Preserve original error. */ }
     } finally { setEncoding(false); setCanceling(false); }
   }
 
   async function cancelEncode() {
     setCanceling(true);
-    try { await invoke<boolean>("cancel_encode"); }
+    try { if (!await invoke<boolean>("cancel_encode")) setCanceling(false); }
     catch (e) { setError(String(e)); setCanceling(false); }
   }
 
@@ -181,11 +185,13 @@ export default function App() {
   const dvOnly = video?.has_dolby_vision && !video.has_hdr10;
   const filename = summary?.file_path.split(/[\\/]/).pop();
 
-  return (
+  return <>
+    <div className="app-workspace">
     <main className="layout">
       <header className="app-header">
-        <div><p className="eyebrow">ENCODER HELPER</p><h1>Reencode Video</h1><p className="subtitle">Your cut. Your size. HEVC + MKV.</p></div>
-        <button onClick={selectFile} disabled={busy}>{loading ? "Inspecting..." : summary ? "Choose another video" : "Choose video"}</button>
+        <div><p className="eyebrow">ENCODER HELPER / HEVC + MKV</p><h1>encode.</h1></div>
+        {loading ? <span className="activity" role="status"><BusyWheel />Inspecting video...</span>
+          : summary && <button onClick={selectFile} disabled={busy}>Choose another video</button>}
       </header>
       <div className={`editor-layout${summary ? " has-preview" : ""}`}><div className="editor-controls">
       {!summary ? <section className="card empty-state"><h2>Start with a video</h2>
@@ -208,8 +214,8 @@ export default function App() {
               <p className="muted fine-print">{presets.find(p => p.id === presetName)?.description}</p>
               <div className="preset-summary"><strong>{width} x {height}</strong><span>{mode === "cq" ? `CQ ${cq}` : `${target}% size target`} / {preset}</span>
                 <button className="quiet" disabled={busy} onClick={() => setPresetName("custom")}>Customize preset</button></div>
-              {estimate && mode === "target_size" ? <p className="fine-print saving">Estimated output ~{formatBytes(estimate.bytes)} / save ~{formatBytes(estimate.savings)}</p> : null}
-            </> : <p className="muted fine-print">Adjust size or quality below. Cropping and trimming work with every preset.</p>}
+              {estimate && mode === "target_size" && !sizeInvalid && <SizeComparison original={summary.size_bytes} output={estimate.bytes} estimated />}
+            </> : null}
           </section>
           {presetName === "custom" ? <fieldset className="card conversion-card" disabled={busy}>
             <div className="section-heading"><h2>Make it fit</h2><div className="segmented" aria-label="Encoding goal">
@@ -227,16 +233,11 @@ export default function App() {
                 <span className="range-ends"><small>Fewer pixels</small><small>{width} x {height}{resolution === 100 ? crop ? " (cropped)" : " (original)" : ""}</small></span>
               </label>
             </div>
-            <div className="size-estimate" aria-live="polite">
-              <div><span>Original file</span><strong>{formatBytes(summary.size_bytes)}</strong></div>
-              <div><span>Estimated output</span><strong>{mode === "target_size" && estimate ? `~${formatBytes(estimate.bytes)}` : "Depends on content"}</strong></div>
-              <div className="saving"><span>Space saved, including trim</span><strong>{mode === "target_size" && estimate ? `~${formatBytes(estimate.savings)} (${estimate.savedPercent.toFixed(0)}%)` : "Available after encoding"}</strong></div>
-            </div>
+            {!sizeInvalid && <SizeComparison original={summary.size_bytes} output={mode === "target_size" && estimate ? estimate.bytes : null} estimated />}
             <p className="muted fine-print">{mode === "target_size"
-              ? `Approximate VBR target; actual size varies. Includes selected audio and container overhead.${estimate?.audioEstimated ? " Some audio bitrates are estimated." : ""} Reducing resolution at the same target gives fewer pixels more bitrate.`
-              : "CQ 17 is the default. Lower values preserve more detail and may make a file larger than the original. CQ cannot predict a file size."}</p>
+              ? `Estimates include trimming, selected audio and container overhead.${estimate?.audioEstimated ? " Some audio bitrates are estimated." : ""} Actual size varies. At the same target size, a lower resolution gives each pixel more data.`
+              : "Lower CQ keeps more detail but can make the output larger than the original. File size depends on the footage."}</p>
             {sizeInvalid ? <p className="warn">Increase the target size or deselect audio tracks to leave room for video.</p> : null}
-            <p className="muted fine-print">Re-encoding is lossy. Neither size mode nor CQ guarantees unchanged quality.</p>
           </fieldset> : null}
 
           <section className="card">
@@ -277,22 +278,19 @@ export default function App() {
             {dvOnly ? <p className="warn fine-print">Dolby Vision without HDR10 fallback: converts to SDR using Jellyfin's Dolby Vision filters.</p> : video?.has_hdr10 ? <p className="fine-print">HDR10 source: keep 10-bit HDR video and source color signaling.</p> : null}
             <div className="output-row"><label htmlFor="output-path">Save as</label><input id="output-path" type="text" value={outputPath} disabled={busy} onChange={e => setOutputPath(e.target.value)} /><button onClick={chooseOutput} disabled={busy}>Browse</button></div>
             <div className="encode-actions"><button className="primary" onClick={runEncode} disabled={busy || !canEncode}>{encoding ? "Encoding..." : "Reencode video"}</button>
-              <span className="muted fine-print">A new file is created. Your original stays intact.</span></div>
+              <span className="muted fine-print">Re-encoding is lossy. Your original stays intact.</span></div>
           </section>
         </>
       )}
 
-      {encoding || encodeStatus.message !== "Idle" ? <section className="card encode-progress" aria-label="Encode progress">
-        <div className="section-heading"><strong>{canceling ? "Canceling..." : encodeStatus.message}</strong><span>{encodeStatus.progress.toFixed(1)}%</span></div>
-        <progress max={100} value={encodeStatus.progress} aria-label="Encoding progress" />
-        <div className="progress-footer"><span className="muted">{encodeStatus.fps.toFixed(1)} fps / {encodeStatus.speed.toFixed(2)}x{encodeStatus.eta_seconds !== null ? ` / About ${formatTime(encodeStatus.eta_seconds)} remaining` : ""}</span>
-          {encoding ? <button className="danger" onClick={cancelEncode} disabled={canceling}>{canceling ? "Cleaning up..." : "Cancel encode"}</button> : null}</div>
-      </section> : null}
       {error ? <section className="card error" role="alert"><h2>Unable to continue</h2><pre>{error}</pre></section> : null}
-      {result ? <section className="card result-card">
+      {result ? <section ref={resultSection} className="card result-card">
         <div className="section-heading"><h2>{result.canceled ? "Canceled" : result.success ? "Video ready" : "Encode failed"}</h2><button onClick={copyResult}>Copy Result</button></div>
         {copyStatus ? <p role="status">{copyStatus}</p> : null}
-        {result.success ? <p>{formatBytes(result.output_size_bytes)} / {result.output_path}</p> : null}
+        {result.success ? <>
+          <SizeComparison original={summary?.size_bytes ?? null} output={result.output_size_bytes} />
+          <p>{result.output_path}</p>
+        </> : result.canceled && <p>Partial output removed.</p>}
         <p className="muted">{result.pipeline}</p>
         <details open={!result.success && !result.canceled}><summary>Diagnostics</summary><pre>Success: {result.success ? "Yes" : "No"}{"\n\n"}{result.command_line}{"\n\n"}{result.stderr}</pre></details>
       </section> : null}
@@ -300,7 +298,8 @@ export default function App() {
       <details className="card integration-card"><summary>Windows right-click shortcut</summary>
         <p className="muted">Add Reencode Video to Explorer and Open With. On Windows 11, look under Show more options.</p>
         <div className="button-row"><button onClick={() => configureMenu("install")} disabled={registering || busy}>Add right-click shortcut</button><button className="quiet" onClick={() => configureMenu("remove")} disabled={registering || busy}>Remove shortcut</button></div>
-        {integrationStatus ? <p role="status" className="fine-print">{integrationStatus}</p> : null}
+        {registering ? <p className="activity" role="status"><BusyWheel />Updating shortcut...</p>
+          : integrationStatus ? <p role="status" className="fine-print">{integrationStatus}</p> : null}
       </details>
       </div>
       {summary && video && encodeRequest ? <PreviewPanel key={`${summary.file_path}:${videoIndex}`} request={encodeRequest} video={video} duration={duration} disabled={busy}
@@ -308,5 +307,7 @@ export default function App() {
         onCrop={setCrop} /> : null}
       </div>
     </main>
-  );
+    </div>
+    {encoding && <EncodeMonitor status={encodeStatus} canceling={canceling} onCancel={cancelEncode} />}
+  </>;
 }

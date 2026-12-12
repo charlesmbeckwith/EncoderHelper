@@ -23,6 +23,7 @@ export default function PreviewPanel({ request, video, label, duration, disabled
   const [refresh, setRefresh] = useState(0);
   const [cropOpen, setCropOpen] = useState(false);
   const [sourceImage, setSourceImage] = useState<string | null>(null);
+  const [sourcePending, setSourcePending] = useState(false);
   const [sourceError, setSourceError] = useState("");
   const [poppedOut, setPoppedOut] = useState(false);
   const generation = useRef(0);
@@ -50,13 +51,15 @@ export default function PreviewPanel({ request, video, label, duration, disabled
   useEffect(() => () => { void invoke("cancel_preview").catch(() => {}); }, []);
 
   useEffect(() => {
-    if (!cropOpen || disabled) return;
+    if (!cropOpen || disabled) { setSourcePending(false); return; }
     let canceled = false;
+    setSourcePending(true);
     setSourceError("");
     const timer = window.setTimeout(() => {
       void invoke<string>("preview_frame", { inputPath: request.input_path, videoIndex: video.index, seconds, maxWidth: 2560 })
         .then(image => { if (!canceled) setSourceImage(image); })
-        .catch(e => { if (!canceled) setSourceError(String(e)); });
+        .catch(e => { if (!canceled) setSourceError(String(e)); })
+        .finally(() => { if (!canceled) setSourcePending(false); });
     }, 160);
     return () => { canceled = true; window.clearTimeout(timer); };
   }, [request.input_path, video.index, seconds, cropOpen, disabled]);
@@ -106,7 +109,7 @@ export default function PreviewPanel({ request, video, label, duration, disabled
     <button className="crop-toggle" aria-label={cropOpen ? "Done cropping" : request.crop ? "Adjust crop" : "Crop video"} aria-expanded={cropOpen} onClick={() => setCropOpen(!cropOpen)} disabled={disabled}>{cropOpen ? "Done cropping" : request.crop ? "Adjust crop" : "Crop video"}
       <span>{request.crop ? `${request.crop.width} x ${request.crop.height}` : "Full frame"}</span></button>
     {cropOpen && video.width && video.height ? <>
-      <CropEditor image={sourceImage} sourceWidth={video.width} sourceHeight={video.height} crop={request.crop} disabled={disabled} onChange={onCrop} />
+      <CropEditor image={sourceImage} pending={sourcePending} sourceWidth={video.width} sourceHeight={video.height} crop={request.crop} disabled={disabled} onChange={onCrop} />
       {sourceError ? <p className="warn fine-print">{sourceError}</p> : null}
     </> : null}
     <PreviewViewer state={state} onAction={action} />

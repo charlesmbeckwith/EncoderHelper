@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatTime } from "./format";
+import { BusyWheel } from "./Progress";
 
 type Props = {
   path: string;
@@ -23,7 +24,7 @@ function useFrame(path: string, videoIndex: number, seconds: number, disabled: b
   useEffect(() => {
     const id = ++generation.current;
     latest.current = null;
-    if (disabled) return;
+    if (disabled) { setPending(false); return; }
     setPending(true);
     const timer = window.setTimeout(() => {
       latest.current = { path, videoIndex, seconds };
@@ -114,8 +115,8 @@ export default function TrimEditor({ path, videoIndex, duration, fps, start, end
           <figure key={item.title} className="cut-preview">
             <div className="frame-image">
               {item.preview.frame ? <img src={item.preview.frame.image} alt={`${item.title} at ${formatTime(item.preview.frame.seconds, true)}`} />
-                : <span>{item.preview.error ? "Preview unavailable" : "Loading frame..."}</span>}
-              {item.preview.pending && item.preview.frame ? <span className="frame-pending">Updating...</span> : null}
+                : <span className="activity">{item.preview.pending ? <><BusyWheel />Loading frame...</> : "Preview unavailable"}</span>}
+              {item.preview.pending && item.preview.frame ? <span className="frame-pending activity"><BusyWheel />Updating...</span> : null}
             </div>
             <figcaption><span>{item.title}</span><time>{formatTime(item.value, true)}</time></figcaption>
           </figure>
